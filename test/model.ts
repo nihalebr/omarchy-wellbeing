@@ -39,6 +39,8 @@ interface ModelApi {
   parseHistoryDump(raw: string): Record<string, number>;
   stateDirFrom(home: string, xdg: string): string;
   utf8Frame(s: string): { text: string; bytes: number };
+  writeRetrySkips(failures: number): number;
+  WRITE_RETRY_MAX_TICKS: number;
 }
 
 const SRC = readFileSync(MODEL_PATH, "utf8");

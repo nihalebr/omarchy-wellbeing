@@ -59,6 +59,10 @@ export interface Snap {
   writeAgain: boolean;
   writingKeys: string[];
   lastWriteFailed: boolean;
+  /** Writes that have failed in a row; 0 after any success. */
+  writeFailures: number;
+  /** Flush timer ticks the retry backoff will let pass before trying again. */
+  flushTicksToSkip: number;
   spawns: Record<string, number>;
   running: string[];
   detached: Record<string, number>;

@@ -154,6 +154,9 @@ step:
 | `write-stdin-framed-and-closed` | A write command whose stdin is not exactly the record count it declared on argv, each record framed by a UTF-8 byte count that matches what the pipe carries, with stdin closed afterwards. A second dispatch onto a running writer leaves the stream short; a count taken before lone surrogates are replaced overstates the record; an unclosed stdin leaves a short writer waiting. The writer script refuses all three. |
 | `no-queue-without-writer` | `writingKeys` left behind with no writer running, which the next failed write would re-queue from. |
 | `credited-time-is-written-or-queued` | Tracked seconds that are neither on disk nor queued to be written. |
+| `write-backoff-within-cap`, `a-failed-write-backs-off`, `a-failed-write-is-counted` | A failing writer retried every 15 s for the length of an outage, rewriting every queued day each time, or a backoff past the 5 minute cap. |
+| `a-successful-write-clears-the-failure-count`, `a-successful-write-restores-the-cadence` | An old failure holding back the timer's writes after the disk is writable again. |
+| `a-backed-off-tick-counts-down`, `a-backed-off-tick-spawns-nothing` | A flush tick inside the backoff window spawning a writer anyway. |
 | `ignored-apps-dropped-on-load` | The screensaver's seconds surviving a day file that predates the ignore list. |
 | `sample-interval-within-schema`, `idle-timeout-within-schema`, `history-window-within-schema` | A setting outside the bounds manifest.json declares, whatever the live config says. |
 | `tracked-time-never-drops` | A reload, a layout change or midnight losing tracked time. |
@@ -165,8 +168,9 @@ step:
 
 The `cover` thresholds on the test are a guard against it going quiet. They
 fail the run if a drained queue, a credit landing mid-write, a re-queued write,
-a deferred write, a clamped setting, a refused dir, an idle stretch, a return
-from idle or a midnight crossing stops being reached. Two of these were added
+a deferred write, a flush tick held back by the retry backoff, a clamped
+setting, a refused dir, an idle stretch, a return from idle or a midnight
+crossing stops being reached. Two of these were added
 after a planted bug slipped past: the weights had made the interesting state
 too rare to reach.
 

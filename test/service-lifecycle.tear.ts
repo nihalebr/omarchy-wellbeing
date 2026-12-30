@@ -25,6 +25,7 @@
 // the order events arrive in, which is exactly what a step sequence explores.
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { ShellHarness, type ProcKind, type Snap } from "./shell/host";
+import { Model } from "./model";
 
 const APPS = ["firefox", "code"];
 // The title is stored in the day record and so rides in every write. One app's
@@ -153,6 +154,12 @@ interface State {
     seconds: number;
     resets: number;
     resetKeys: number;
+    // The write retry backoff as this step found it, and the exit code a
+    // `write` step settles the writer with.
+    code: number;
+    failures: number;
+    skip: number;
+    writeSpawns: number;
   };
 }
 
@@ -251,6 +258,7 @@ export default test<Act, State, { service: typeof service }>({
     "reset-refused": 4,
     "status-after-load": 4,
     "disable-with-timers": 4,
+    "write-backoff-skipped": 0.5,
   },
   state: () => ({
     instance: -1,
@@ -270,6 +278,10 @@ export default test<Act, State, { service: typeof service }>({
       seconds: 0,
       resets: 0,
       resetKeys: 0,
+      code: 0,
+      failures: 0,
+      skip: 0,
+      writeSpawns: 0,
     },
   }),
   choices(w): Choice<Act>[] {
@@ -292,7 +304,9 @@ export default test<Act, State, { service: typeof service }>({
     // Weighted up: a flush arriving while a writer runs, and the flush that
     // picks the work back up after one fails, are the orderings under test.
     // It also has to be likely enough that the queue sometimes drains fully.
-    out.push(choice<Act>({ op: "flush" }, 7));
+    // Weighted up again after a failure, so that runs of failed writes reach
+    // the ticks the retry backoff lets pass.
+    out.push(choice<Act>({ op: "flush" }, s.writeFailures > 0 ? 14 : 7));
     for (const name of Object.keys(CONFIGS) as ConfigName[])
       out.push(choice<Act>({ op: "config", name }));
 
@@ -330,7 +344,9 @@ export default test<Act, State, { service: typeof service }>({
     if (running("wellbeing-replay")) out.push(choice<Act>({ op: "replay" }, 3));
     if (running("wellbeing-write")) {
       out.push(choice<Act>({ op: "write", code: 0 }, 13));
-      out.push(choice<Act>({ op: "write", code: 1 }, 3));
+      // Weighted up once a write has failed: the retry backoff only shows
+      // after failures in a row, and an outage is a run of them.
+      out.push(choice<Act>({ op: "write", code: 1 }, s.writeFailures > 0 ? 10 : 5));
     }
     if (running("wellbeing-webapp-scan")) out.push(choice<Act>({ op: "webapps" }, 2));
     if (s.pendingRead !== "") {
@@ -395,6 +411,10 @@ export default test<Act, State, { service: typeof service }>({
       seconds: a.op === "use" || a.op === "wait" ? a.seconds : 0,
       resets: s.detached["wellbeing-reset"] ?? 0,
       resetKeys: s.detachedResetKeys.length,
+      code: a.op === "write" ? a.code : 0,
+      failures: s.writeFailures,
+      skip: s.flushTicksToSkip,
+      writeSpawns: s.spawns["wellbeing-write"] ?? 0,
     };
 
     w.hosts.service.send(a);
@@ -527,6 +547,34 @@ export default test<Act, State, { service: typeof service }>({
         );
         if (onDisk && !queued && held > 0) w.collect("queue-drained");
       }
+    }
+
+    // ---- the write retry backoff
+
+    // A failed write pushes the timer's next attempt out (15 s doubling to a
+    // 5 minute cap) and a successful one, from any path, brings the 15 s
+    // cadence straight back. The queue itself is untouched by any of this;
+    // `credited-time-is-written-or-queued` above holds through the backoff.
+    const cap = Model.writeRetrySkips(s.writeFailures);
+    assert(
+      s.flushTicksToSkip >= 0 && s.flushTicksToSkip <= cap && cap < Model.WRITE_RETRY_MAX_TICKS,
+      "write-backoff-within-cap",
+      `skipping ${s.flushTicksToSkip} flush ticks after ${s.writeFailures} failure(s), cap ${cap}`,
+    );
+    if (sameRun && p.op === "write" && p.code === 0) {
+      expect(s.writeFailures, "a-successful-write-clears-the-failure-count").toEqual(0);
+      expect(s.flushTicksToSkip, "a-successful-write-restores-the-cadence").toEqual(0);
+    }
+    if (sameRun && p.op === "write" && p.code !== 0) {
+      expect(s.writeFailures, "a-failed-write-is-counted").toEqual(p.failures + 1);
+      expect(s.flushTicksToSkip, "a-failed-write-backs-off").toEqual(Model.writeRetrySkips(p.failures + 1));
+    }
+    // A flush tick inside the backoff window only counts down. It spawns no
+    // writer and queues no follow-up.
+    if (sameRun && p.op === "flush" && p.skip > 0) {
+      w.collect("write-backoff-skipped");
+      expect(s.flushTicksToSkip, "a-backed-off-tick-counts-down").toEqual(p.skip - 1);
+      expect(s.spawns["wellbeing-write"] ?? 0, "a-backed-off-tick-spawns-nothing").toEqual(p.writeSpawns);
     }
 
     if (s.enabled && s.writeRunning && s.dirtyKeys.length > 0) w.collect("credit-during-write");

@@ -574,3 +574,20 @@ function recentKeys(todayKey, count) {
   for (var i = count - 1; i >= 0; i--) keys.push(shiftKey(todayKey, -i))
   return keys
 }
+
+// ---------------------------------------------------------------- write retry
+//
+// After `failures` writes in a row have failed, how many 15 s flush ticks the
+// service lets pass before its timer tries again. The gap doubles from 15 s
+// (retry on the next tick) up to a 5 minute cap: 15, 30, 60, 120, 240, 300 s.
+// A failing writer still rewrites every queued day on each attempt, so this
+// keeps a long outage (disk full, read-only fs) from spawning one every 15 s.
+
+var WRITE_RETRY_MAX_TICKS = 20 // 20 x 15 s = 5 min
+
+function writeRetrySkips(failures) {
+  var n = Math.floor(Number(failures))
+  if (!(n > 0)) return 0
+  var ticks = n > 5 ? WRITE_RETRY_MAX_TICKS : Math.min(Math.pow(2, n - 1), WRITE_RETRY_MAX_TICKS)
+  return ticks - 1
+}

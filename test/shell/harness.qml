@@ -495,6 +495,8 @@ QtObject {
             writeAgain: s ? s.writeAgain : false,
             writingKeys: s ? copyStrings(s.writingKeys) : [],
             lastWriteFailed: s ? s.lastWriteFailed : false,
+            writeFailures: s ? s.writeFailures : 0,
+            flushTicksToSkip: s ? s.flushTicksToSkip : 0,
             spawns: countKinds(Bus.spawns, "kind"),
             running: runningKinds(),
             detached: countKinds(Quickshell.detached, "argv"),

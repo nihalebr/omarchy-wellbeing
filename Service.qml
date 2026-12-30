@@ -104,6 +104,17 @@ Item {
     // (see writeProc.onExited), so a partial or failed write is retried.
     property var writingKeys: []
     property bool lastWriteFailed: false
+    // Retry backoff after a failed write. Each attempt rewrites every queued
+    // day, so a writer that keeps failing (disk full, read-only fs) would
+    // otherwise cost more every 15 s tick for as long as the outage lasts.
+    // writeFailures counts failures in a row; flushTicksToSkip is how many
+    // flushTimer ticks pass before the timer tries again (Model.writeRetrySkips:
+    // 15 s doubling to a 5 min cap). Only the timer honours it: going idle,
+    // midnight, today's file loading and the `flush` IPC (which the bar's popup
+    // calls on open) write straight away, and the shutdown payload ignores it.
+    // A successful write from any path clears both. Dirty keys stay queued.
+    property int writeFailures: 0
+    property int flushTicksToSkip: 0
 
     // Set once today's file has been read back this session (todayLoader
     // onLoaded/onLoadFailed). Until then sample() credits nothing and the
@@ -504,6 +515,8 @@ Item {
         return JSON.stringify({
             ready: root.ready,
             tracking: root.tracking,
+            writeFailures: root.writeFailures,
+            writeRetryWithinSeconds: root.writeFailures > 0 ? (root.flushTicksToSkip + 1) * 15 : 0,
             idle: idleMonitor.isIdle,
             todayKey: root.todayKey,
             todayTotalSeconds: root.todayTotalSeconds,
@@ -585,7 +598,13 @@ Item {
         interval: 15000
         repeat: true
         running: true
-        onTriggered: root.flush()
+        onTriggered: {
+            if (root.flushTicksToSkip > 0) {
+                root.flushTicksToSkip--;
+                return;
+            }
+            root.flush();
+        }
     }
 
     // Load today's file (a shell restart mid-day must not lose the morning).
@@ -653,6 +672,8 @@ Item {
         }
         onExited: function (exitCode) {
             if (exitCode === 0) {
+                root.writeFailures = 0;
+                root.flushTicksToSkip = 0;
                 if (root.lastWriteFailed) {
                     root.lastWriteFailed = false;
                     console.log("wellbeing: writes recovered");
@@ -663,6 +684,8 @@ Item {
                 // for it) so the next flush retries.
                 for (var i = 0; i < root.writingKeys.length; i++)
                     root.markDirty(root.writingKeys[i]);
+                root.writeFailures++;
+                root.flushTicksToSkip = Model.writeRetrySkips(root.writeFailures);
                 if (!root.lastWriteFailed) {
                     root.lastWriteFailed = true;
                     console.warn("wellbeing: write exited", exitCode, "— day data was not saved; re-queued to retry");
