@@ -65,6 +65,22 @@ fmt_dur() { # seconds -> "1h 04m" / "12m" / "8s"
   else printf '%ds' "$s"; fi
 }
 
+# fmt_dur_to VAR SECONDS: fmt_dur into VAR without a subshell. Plain
+# integers of up to 18 digits (all jq ever prints for a real day) take the
+# builtin path; anything else (1e+20, null, a float jq kept) goes through
+# fmt_dur in a subshell, so its error output and fallbacks stay as they were.
+fmt_dur_to() {
+  local s=${2%.*}
+  if [[ $s =~ ^-?(0|[123456789][0123456789]{0,17})$ ]]; then
+    (( s < 0 )) && s=0
+    if (( s >= 3600 )); then printf -v "$1" '%dh %02dm' $((s/3600)) $(((s%3600)/60))
+    elif (( s >= 60 )); then printf -v "$1" '%dm' $((s/60))
+    else printf -v "$1" '%ds' "$s"; fi
+  else
+    printf -v "$1" '%s' "$(fmt_dur "$2")"
+  fi
+}
+
 day_total() {
   local c
   if ! c=$(read_day "$STATE_DIR/$1.json") || [[ -z $c ]]; then echo 0; return; fi
@@ -73,20 +89,55 @@ day_total() {
 
 cmd_list() {
   [[ -d $STATE_DIR ]] || { echo "No data yet ($STATE_DIR)"; exit 0; }
-  local f b
+  local f b files=() keys=() totals=() i d
   for f in "$STATE_DIR"/*.json; do
     [[ -f $f && ! -L $f ]] || continue
-    b=$(basename "$f" .json)
-    printf '%s  %s\n' "$b" "$(fmt_dur "$(day_total "$b")")"
+    b=${f##*/}
+    files+=("$f")
+    keys+=("${b%.json}")
+  done
+  (( ${#files[@]} )) || return 0
+
+  # Total every day with one jq instead of a jq (plus subshells) per file.
+  # Each file is still read by its own dd: O_NOFOLLOW, the 8 MB cap, and
+  # O_NONBLOCK so a FIFO swapped in after the -f check reads empty at once
+  # instead of wedging the reporter. After each file comes RS+nonce+RS. tr
+  # turns newlines into CRs (the same whitespace to JSON, and just as invalid
+  # inside a string) and RS into newline, so jq -R sees each record as one
+  # line followed by the nonce line. A raw RS is never valid JSON, so a record
+  # that spans several lines is corrupt and totals 0, as the old per-file jq
+  # did. NULs are dropped, as bash dropped them from the old $(...) capture.
+  # Filenames never enter the stream: totals come back in file order.
+  local nonce="${SRANDOM:-$RANDOM}${SRANDOM:-$RANDOM}${SRANDOM:-$RANDOM}${SRANDOM:-$RANDOM}$$"
+  mapfile -t totals < <(
+    for f in "${files[@]}"; do
+      dd if="$f" iflag=nofollow,nonblock,count_bytes count=8388608 bs=65536 2>/dev/null || :
+      printf '\036%s\036' "$nonce"
+    done | tr '\n\036' '\r\n' | jq -nrR --arg sep "$nonce" '
+      foreach inputs as $l ({n: 0, rec: null};
+        if $l == $sep then {n: 0, rec: (if .n == 1 then .line else "" end)}
+        else {n: (.n + 1), line: $l, rec: null} end;
+        .rec // empty)
+      | try (split("\u0000") | join("") | fromjson
+             | [.apps[].seconds] | add // 0 | floor) catch 0'
+  )
+  if (( ${#totals[@]} != ${#files[@]} )); then
+    echo "omarchy-wellbeing: failed to read $STATE_DIR" >&2
+    exit 1
+  fi
+  for i in "${!keys[@]}"; do
+    fmt_dur_to d "${totals[i]}"
+    printf '%s  %s\n' "${keys[i]}" "$d"
   done
 }
 
 cmd_week() {
-  local i key total
+  local i key total d
   for i in 6 5 4 3 2 1 0; do
     key=$(date -d "$i days ago" +%F)
     total=$(day_total "$key")
-    printf '%s  %-3s  %s\n' "$key" "$(date -d "$key" +%a)" "$(fmt_dur "$total")"
+    fmt_dur_to d "$total"
+    printf '%s  %-3s  %s\n' "$key" "$(date -d "$key" +%a)" "$d"
   done
 }
 
@@ -128,8 +179,10 @@ cmd_day() {
   switches=$(jq -r '.switches // 0' <<<"$content")
   napps=$(jq -r '[.apps[] | select(.seconds > 0)] | length' <<<"$content")
 
+  local d
+  fmt_dur_to d "$total"
   printf '\e[1m%s\e[0m   %s screen time   ·   %s apps   ·   %s switches\n\n' \
-    "$key" "$(fmt_dur "$total")" "$napps" "$switches"
+    "$key" "$d" "$napps" "$switches"
 
   # rows: "seconds\tappId"
   local maxsec
@@ -140,50 +193,75 @@ cmd_day() {
          | "\(.value.seconds|floor)\t\(.key)\t\(.value.name // "")"' <<<"$content" |
   while IFS=$'\t' read -r sec appid name; do
     local bar=""
-    [[ -z $name ]] && name=$(pretty_name "$appid")
+    [[ -z $name ]] && pretty_name name "$appid"
     if (( bars )); then
       local width=$(( sec * 24 / (maxsec > 0 ? maxsec : 1) ))
       (( width < 1 && sec > 0 )) && width=1
-      bar=" $(printf '%*s' "$width" '' | tr ' ' '#')"
+      if (( width >= 0 && width <= 4096 )); then
+        printf -v bar '%*s' "$width" ''
+        bar=" ${bar// /#}"
+      else
+        bar=" $(printf '%*s' "$width" '' | tr ' ' '#')"
+      fi
     fi
-    printf '  %-22s %8s%s\n' "$name" "$(fmt_dur "$sec")" "$bar"
+    fmt_dur_to d "$sec"
+    printf '  %-22s %8s%s\n' "$name" "$d" "$bar"
   done
 }
 
+# pretty_name VAR APPID: a display name for APPID, written to VAR (no
+# subshell; this runs once per row).
 pretty_name() {
-  case "$1" in
-    firefox|org.mozilla.firefox) echo Firefox ;;
-    google-chrome|chrome) echo Chrome ;;
-    chromium|chromium-browser) echo Chromium ;;
-    brave-browser|brave) echo Brave ;;
-    code|code-oss|code-url-handler) echo "VS Code" ;;
-    Alacritty|org.alacritty.Alacritty) echo Alacritty ;;
-    kitty) echo Kitty ;;
-    ghostty|com.mitchellh.ghostty) echo Ghostty ;;
-    org.omarchy.agent) echo "AI Agent" ;;
-    org.gnome.Nautilus|nautilus) echo Files ;;
-    spotify|com.spotify.Client) echo Spotify ;;
-    org.telegram.desktop) echo Telegram ;;
-    "") echo Desktop ;;
+  local n
+  case "$2" in
+    firefox|org.mozilla.firefox) n=Firefox ;;
+    google-chrome|chrome) n=Chrome ;;
+    chromium|chromium-browser) n=Chromium ;;
+    brave-browser|brave) n=Brave ;;
+    code|code-oss|code-url-handler) n="VS Code" ;;
+    Alacritty|org.alacritty.Alacritty) n=Alacritty ;;
+    kitty) n=Kitty ;;
+    ghostty|com.mitchellh.ghostty) n=Ghostty ;;
+    org.omarchy.agent) n="AI Agent" ;;
+    org.gnome.Nautilus|nautilus) n=Files ;;
+    spotify|com.spotify.Client) n=Spotify ;;
+    org.telegram.desktop) n=Telegram ;;
+    "") n=Desktop ;;
     *)
       # Browser web app (chrome-<host>__…-Default): show the host.
-      if [[ $1 =~ ^(chrome|chromium|brave|brave-browser|msedge|microsoft-edge|vivaldi|vivaldi-stable|opera|helium)-(.+)$ ]]; then
+      if [[ $2 =~ ^(chrome|chromium|brave|brave-browser|msedge|microsoft-edge|vivaldi|vivaldi-stable|opera|helium)-(.+)$ ]]; then
         local rest="${BASH_REMATCH[2]}"
         rest="${rest%-Default}"
         rest="${rest%-Profile_*}"
         local host="${rest%%_*}"
         host="${host%.}"
         if [[ $host == *.*[a-z] ]]; then
-          echo "$host"
+          printf -v "$1" '%s' "$host"
           return
         fi
       fi
-      # last dotted segment, separators to spaces, title-cased
-      local core="${1##*.}"
+      # last dotted segment, separators to spaces, title-cased: split on
+      # spaces, first letter of each word upper-cased, rejoined with one
+      # space; no words leaves it as is. Printable ASCII (globasciiranges,
+      # on by default since bash 5.0, keeps the range ASCII) is done with
+      # builtins; other bytes go through awk so non-ASCII case mapping is
+      # whatever it always was.
+      local core="${2##*.}" words w
       core="${core//[-_]/ }"
-      echo "$core" | awk '{for(i=1;i<=NF;i++)$i=toupper(substr($i,1,1))substr($i,2)}1'
+      if [[ $core == *[!\ -~]* ]]; then
+        n=$(echo "$core" | awk '{for(i=1;i<=NF;i++)$i=toupper(substr($i,1,1))substr($i,2)}1')
+      else
+        IFS=' ' read -ra words <<<"$core"
+        if (( ${#words[@]} == 0 )); then
+          n=$core
+        else
+          n=""
+          for w in "${words[@]}"; do n+="${n:+ }${w^}"; done
+        fi
+      fi
       ;;
   esac
+  printf -v "$1" '%s' "$n"
 }
 
 case "${1:-}" in
