@@ -24,9 +24,12 @@ BarWidget {
         var n = parseInt(String(setting("dailyGoalMinutes", 0)), 10);
         return isFinite(n) && n > 0 ? n : 0;
     }
+    // Clamped to the same window manifest.json declares and Service.qml enforces:
+    // the service prunes day files past this many days, so a popup that walked
+    // back further would draw pruned days as real, empty ones.
     readonly property int historyDays: {
         var n = parseInt(String(setting("historyDays", 14)), 10);
-        return isFinite(n) ? Math.max(7, n) : 14;
+        return isFinite(n) ? Math.max(7, Math.min(400, n)) : 14;
     }
 
     // Nerd Font glyphs as escapes — a literal PUA character is too easy to lose.
@@ -79,11 +82,24 @@ BarWidget {
         refreshNow();
     }
 
+    // Per-monitor: a click toggles the screen it landed on and leaves the rest.
     function toggle() {
         if (popupOpen)
             close();
         else
             openPopup();
+    }
+
+    // Is the breakdown up on any monitor? The hotkey needs this because a click
+    // can leave the fleet mixed, and a toggle relayed instance by instance would
+    // then close the popup on the screen being watched and open it on the others.
+    function anyOpen() {
+        var items = bar && typeof bar.moduleWidgets === "function" ? bar.moduleWidgets(moduleName) : [root];
+        for (var i = 0; i < items.length; i++) {
+            if (items[i] && items[i].popupOpen)
+                return true;
+        }
+        return false;
     }
 
     function service() {
@@ -237,7 +253,10 @@ BarWidget {
     IpcHandler {
         target: "nihalebr.wellbeing.ui"
         function toggle(): void {
-            root.broadcast("toggle");
+            // One decision for the fleet, then an idempotent setter to each
+            // instance: any monitor showing the breakdown means the hotkey
+            // dismisses it everywhere.
+            root.broadcast(root.anyOpen() ? "closePopup" : "openPopup");
         }
         function open(): void {
             root.broadcast("openPopup");

@@ -12,3 +12,6 @@
 # dev-only test setup (see package.json); nothing here is loaded by the shell
 node_modules/
 .tear-failures/
+.tear-record/
+# the test-only QML engine host is built on first use (test/shell/engine)
+test/shell/engine/build/

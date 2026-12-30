@@ -1,0 +1,5 @@
+module ShellTest
+singleton Bus 1.0 Bus.qml
+ShellStub 1.0 ShellStub.qml
+BarStub 1.0 BarStub.qml
+ServiceStub 1.0 ServiceStub.qml
