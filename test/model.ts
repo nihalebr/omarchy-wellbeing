@@ -24,6 +24,7 @@ interface ModelApi {
   creditDay(day: Day, appId: string, title: string, seconds: number, hour: number): Day;
   registerOpen(day: Day, appId: string): Day;
   topApps(day: Day, limit: number): { appId: string; name: string; glyph: string; seconds: number; fraction: number }[];
+  topApp(day: Day): { appId: string; name: string; glyph: string; seconds: number; fraction: number } | undefined;
   peakBin(day: Day): number;
   dateKey(d?: Date): string;
   keyToDate(key: string): Date;

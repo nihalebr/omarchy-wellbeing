@@ -193,9 +193,9 @@ Item {
     function refreshSummary() {
         var day = days[todayKey];
         todayTotalSeconds = day ? day.totalSeconds : 0;
-        var top = day ? Model.topApps(day, 1) : [];
-        topAppId = top.length > 0 ? top[0].appId : "";
-        topAppName = top.length > 0 ? top[0].name : "";
+        var top = day ? Model.topApp(day) : undefined;
+        topAppId = top ? top.appId : "";
+        topAppName = top ? top.name : "";
     }
 
     // ------------------------------------------------------------- sampling

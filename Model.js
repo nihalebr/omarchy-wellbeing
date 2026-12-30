@@ -211,26 +211,63 @@ function formatClockHour(hour) {
 
 // Sorted, display-ready rows for the "most used" list and the bar tooltip.
 // `fraction` is relative to the busiest app so the row meters share a scale.
+// Apps are ranked on seconds first, and only the rows that can make the cut
+// (the top `limit`, plus any tied with the last of them, since ties order by
+// name) pay for friendlyName() and iconGlyph().
 function topApps(day, limit) {
-  var rows = []
   var apps = day && day.apps ? day.apps : {}
+  var ranked = []
   for (var id in apps) {
     var seconds = Math.max(0, apps[id].seconds || 0)
-    if (seconds <= 0) continue
-    rows.push({
-      appId: id,
-      name: apps[id].name || friendlyName(id),
-      glyph: iconGlyph(id),
-      seconds: seconds,
-      opens: Math.max(0, apps[id].opens || 0),
-      lastTitle: apps[id].lastTitle || ""
-    })
+    if (seconds > 0) ranked.push({ appId: id, seconds: seconds })
   }
+  ranked.sort(function(a, b) { return b.seconds - a.seconds })
+  if (limit > 0 && ranked.length > limit) {
+    var floor = ranked[limit - 1].seconds
+    var cut = limit
+    while (cut < ranked.length && ranked[cut].seconds === floor) cut++
+    ranked.length = cut
+  }
+  var rows = []
+  for (var j = 0; j < ranked.length; j++) rows.push(appRow(apps, ranked[j].appId, ranked[j].seconds))
   rows.sort(function(a, b) { return b.seconds - a.seconds || a.name.localeCompare(b.name) })
   var max = rows.length > 0 ? rows[0].seconds : 0
   for (var i = 0; i < rows.length; i++) rows[i].fraction = max > 0 ? rows[i].seconds / max : 0
   if (limit > 0 && rows.length > limit) rows = rows.slice(0, limit)
   return rows
+}
+
+// The row topApps(day, 1) would return, or undefined for a day with no time.
+// Runs on every sample, so it is one pass over the apps with no sort; names
+// are resolved only for apps tied on the top total.
+function topApp(day) {
+  var apps = day && day.apps ? day.apps : {}
+  var best = 0
+  var tied = []
+  for (var id in apps) {
+    var seconds = Math.max(0, apps[id].seconds || 0)
+    if (seconds <= 0 || seconds < best) continue
+    if (seconds > best) { best = seconds; tied = [id] } else tied.push(id)
+  }
+  if (tied.length === 0) return undefined
+  var pick = appRow(apps, tied[0], best)
+  for (var i = 1; i < tied.length; i++) {
+    var name = apps[tied[i]].name || friendlyName(tied[i])
+    if (name.localeCompare(pick.name) < 0) pick = appRow(apps, tied[i], best)
+  }
+  pick.fraction = pick.seconds / best
+  return pick
+}
+
+function appRow(apps, id, seconds) {
+  return {
+    appId: id,
+    name: apps[id].name || friendlyName(id),
+    glyph: iconGlyph(id),
+    seconds: seconds,
+    opens: Math.max(0, apps[id].opens || 0),
+    lastTitle: apps[id].lastTitle || ""
+  }
 }
 
 function peakBin(day) {

@@ -50,7 +50,10 @@ BarWidget {
 
     readonly property int todayTotal: todayData ? todayData.totalSeconds : 0
     readonly property bool overGoal: goalMinutes > 0 && todayTotal >= goalMinutes * 60
-    readonly property var todayTop: Model.topApps(todayData, 1)
+    readonly property var todayTop: {
+        var top = Model.topApp(todayData);
+        return top ? [top] : [];
+    }
 
     readonly property color fg: bar ? bar.foreground : Color.foreground
     readonly property color dim: Qt.darker(fg, 1.45)
@@ -156,11 +159,15 @@ BarWidget {
         return n;
     }
 
+    // Bound once per dayData change; the popup reads these in several places.
+    readonly property var dayRows: Model.topApps(root.dayData, 8)
+    readonly property int dayAppCount: appCount(root.dayData)
+
     function appRows() {
-        return Model.topApps(root.dayData, 8);
+        return root.dayRows;
     }
     function appOverflow() {
-        return Math.max(0, appCount(root.dayData) - 8);
+        return Math.max(0, root.dayAppCount - 8);
     }
 
     visible: true
@@ -422,7 +429,7 @@ BarWidget {
 
                             Text {
                                 Layout.alignment: Qt.AlignRight
-                                text: root.appCount(root.dayData) + (root.appCount(root.dayData) === 1 ? " app" : " apps")
+                                text: root.dayAppCount + (root.dayAppCount === 1 ? " app" : " apps")
                                 color: root.dim
                                 font.family: root.fontFamily
                                 font.pixelSize: Style.font.bodySmall
@@ -660,7 +667,7 @@ BarWidget {
                     }
 
                     Text {
-                        visible: root.appRows().length === 0
+                        visible: root.dayRows.length === 0
                         width: parent.width
                         text: Model.daysBetween(root.selectedKey, root.todayKey) === 0 ? "No app activity recorded yet today." : "No app activity recorded for this day."
                         color: root.dim
@@ -674,7 +681,7 @@ BarWidget {
                         spacing: Style.space(9)
 
                         Repeater {
-                            model: root.appRows()
+                            model: root.dayRows
 
                             Item {
                                 required property var modelData
@@ -737,7 +744,7 @@ BarWidget {
                     }
 
                     Text {
-                        visible: root.appRows().length > 0 && root.appOverflow() > 0
+                        visible: root.dayRows.length > 0 && root.appOverflow() > 0
                         text: "+ " + root.appOverflow() + " more"
                         color: root.dim
                         font.family: root.fontFamily
