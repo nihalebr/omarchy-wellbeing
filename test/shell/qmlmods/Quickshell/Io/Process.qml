@@ -69,7 +69,9 @@ QtObject {
         kind = argv.length > 3 ? argv[3] : "";
         spawnSeq = Bus.nextSeq();
         stdinLines = [];
-        Bus.note("spawns", { seq: spawnSeq, kind: kind, argv: argv, stdin: [], exit: null });
+        // `at` is the fake clock at spawn, so a test can tell which day the
+        // command was built for even after the clock has moved on.
+        Bus.note("spawns", { seq: spawnSeq, kind: kind, argv: argv, at: Bus.now, stdin: [], exit: null });
         proc.started();
     }
 

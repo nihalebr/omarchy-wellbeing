@@ -96,6 +96,9 @@ export interface Snap {
   running: string[];
   /** Every day key a reader was pointed at, in spawn order. */
   readKeys: string[];
+  /** The day keys each history read was handed, and the fake clock (epoch ms)
+   *  when it was spawned. */
+  historyReads: { at: number; keys: string[] }[];
   /** Every state dir a reader was pointed at. */
   readDirs: string[];
   /** The widget is a pure reader: these must stay at zero. */

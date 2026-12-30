@@ -38,6 +38,9 @@ BarWidget {
     readonly property string chevronRight: ""   // nf-fa-chevron-right
 
     readonly property string todayKey: Model.dateKey(clock.date)
+    // The seven days the week strip draws, oldest first. The history reader
+    // is handed exactly these, so it never reads a day the popup can't show.
+    readonly property var weekKeys: Model.recentKeys(todayKey, 7)
 
     property var todayData: Model.emptyDay(todayKey)
     property string selectedKey: todayKey
@@ -228,12 +231,17 @@ BarWidget {
 
     Process {
         id: historyProc
-        // Reader: `dd iflag=nofollow` opens each file with O_NOFOLLOW (a symlink
-        // swapped in after the glob is rejected, not followed), the byte cap is
-        // the 8 MB the service treats as the largest legitimate day file (so a
-        // real record is never truncated into invalid JSON), and the timeout
-        // means a planted FIFO can't wedge the widget.
-        command: ["bash", "-c", 'dir="$1"; { [ -d "$dir" ] && [ ! -L "$dir" ]; } || exit 0; ' + 'ls -1 "$dir"/*.json 2>/dev/null | sort | tail -n 60 | while read -r f; do ' + 'c=$(timeout 5 dd if="$f" iflag=nofollow,count_bytes count=8388608 bs=65536 2>/dev/null) || continue; ' + '[ -n "$c" ] || continue; ' + 'printf "===%s===\\n%s\\n" "$(basename "$f" .json)" "$c"; done', "wellbeing-history", root.stateDir]
+        // Reads only the days the week strip draws, passed as $2.. so the
+        // command follows todayKey across midnight. Each key is checked so it
+        // can only name a day file, and a key with no regular file behind it
+        // is skipped (the strip draws a missing day as 0 either way). The file
+        // is streamed straight out rather than captured: `dd iflag=nofollow`
+        // opens it with O_NOFOLLOW (a symlink swapped in after the -f check is
+        // rejected, not followed), the byte cap is the 8 MB the service treats
+        // as the largest legitimate day file (so a real record is never
+        // truncated into invalid JSON), and the timeout means a planted FIFO
+        // can't wedge the widget.
+        command: ["bash", "-c", 'dir=$1; shift; ' + '{ [ -d "$dir" ] && [ ! -L "$dir" ]; } || exit 0; ' + 'for key in "$@"; do ' + 'case $key in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) continue ;; esac; ' + '[ -f "$dir/$key.json" ] || continue; ' + 'printf "===%s===\\n" "$key"; ' + 'timeout 5 dd if="$dir/$key.json" iflag=nofollow,count_bytes count=8388608 bs=65536 2>/dev/null; ' + 'printf "\\n"; done', "wellbeing-history", root.stateDir].concat(root.weekKeys)
         stdout: StdioCollector {
             waitForEnd: true
             onStreamFinished: root.history = Model.parseHistoryDump(text)
@@ -504,7 +512,7 @@ BarWidget {
                             height: Style.space(66)
                             spacing: Style.space(6)
 
-                            readonly property var keys: Model.recentKeys(root.todayKey, 7)
+                            readonly property var keys: root.weekKeys
                             readonly property real weekMax: {
                                 var m = 1;
                                 for (var i = 0; i < keys.length; i++)

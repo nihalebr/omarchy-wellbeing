@@ -195,6 +195,7 @@ monitors, and checks these after every step:
 | `panel-open-agrees-with-widget`, `panel-has-a-content-box` | The panel mapped with nothing driving it, or shut while the widget thinks it is showing. |
 | `selected-day-is-a-date-key`, `selection-never-past-today`, `selection-within-history-window` | The popup walking to a day there can be no file for, and drawing the empty result as if it were real. |
 | `readers-stay-in-the-state-dir`, `readers-only-name-day-files` | A reader aimed at a file the plugin does not own. |
+| `history-reads-only-the-week` | The history reader handed anything other than the seven days the week strip draws, ending on the day the clock said when it was spawned. Reading the whole state dir put a 60-file parse on the GUI thread for a strip that shows a week. |
 | `no-duplicate-ipc-handlers`, `no-duplicate-clocks`, `one-snapshot-per-mounted-widget` | A second mount leaving two of everything on one monitor. |
 | `unmount-leaves-no-timers`, `unmount-leaves-no-armed-timers`, `unmount-leaves-no-ipc-handlers` | A timer left re-reading day files for a widget that is no longer on the bar. |
 | `ipc-open-opens-every-monitor`, `ipc-close-closes-every-monitor`, `ipc-toggle-settles-every-monitor` | A fleet-wide hotkey leaving one monitor showing the popup and another not. |

@@ -447,6 +447,25 @@ QtObject {
             var k = String(s.kind);
             if (k === "wellbeing-today" || k === "wellbeing-day")
                 out.push(String(s.argv[s.argv.length - 1]));
+            else if (k === "wellbeing-history")
+                for (var j = 5; j < s.argv.length; j++)
+                    out.push(String(s.argv[j]));
+        }
+        return out;
+    }
+
+    // The day keys each history read was handed ($2.., argv[5..]), with the
+    // fake clock at the moment it was spawned, in spawn order.
+    function historyReads() {
+        var out = [];
+        for (var i = 0; i < Bus.spawns.length; i++) {
+            var s = Bus.spawns[i];
+            if (String(s.kind) !== "wellbeing-history")
+                continue;
+            out.push({
+                at: Number(s.at),
+                keys: copyStrings(s.argv.slice(5))
+            });
         }
         return out;
     }
@@ -535,6 +554,7 @@ QtObject {
             spawns: spawnCounts(),
             running: runningKinds(),
             readKeys: readKeys(),
+            historyReads: historyReads(),
             readDirs: readDirs(),
             // The widget is a pure reader: these must stay at zero for its
             // whole life, whatever the config says.

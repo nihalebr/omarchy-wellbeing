@@ -29,6 +29,15 @@ import { WidgetHarness, type ReadKind, type Snap, type WidgetSnap } from "./shel
 const DAY_MS = 86_400_000;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
+// The local-time day key for an epoch ms. Model.dateKey would do, but it checks
+// `instanceof Date`, and a Date made here is not one inside Model.js's VM
+// context.
+function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => (n < 10 ? "0" + n : String(n));
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 // manifest.json bounds historyDays at 7..400 and dailyGoalMinutes at 0..1440.
 // Whatever the live config says, the widget must land inside them.
 const HISTORY_MIN = 7;
@@ -493,6 +502,12 @@ export default test<Act, State, { widget: typeof widget }>({
       expect(dir, "readers-stay-in-the-state-dir").toEqual(s.widgets[0].stateDir);
     for (const key of s.readKeys)
       assert(DATE_KEY.test(key), "readers-only-name-day-files", `reader asked for ${JSON.stringify(key)}`);
+    // The week strip draws seven days, so the history reader is handed those
+    // seven and no others: the day the clock said at spawn and the six before
+    // it. Reading the whole state dir cost a 60-file parse on the GUI thread
+    // for a strip that shows a week.
+    for (const r of s.historyReads)
+      expect(r.keys, "history-reads-only-the-week").toEqual(Model.recentKeys(localDayKey(r.at), 7));
 
     // ---- a hotkey reaches every monitor ------------------------------------
     //
