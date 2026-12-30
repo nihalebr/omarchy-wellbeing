@@ -1,0 +1,14 @@
+{
+  "name": "omarchy-wellbeing-tests",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only: tear property and model tests for Model.js. Not shipped or loaded by the shell.",
+  "scripts": {
+    "test": "bun test test/",
+    "test:tear": "tear test test/day-lifecycle.tear.ts --runs 200",
+    "test:all": "bun test test/ && tear test test/day-lifecycle.tear.ts --runs 200"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.4.0"
+  }
+}

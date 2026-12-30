@@ -19,6 +19,26 @@ function stateDirFrom(home, xdgStateHome) {
   return base + "/omarchy/wellbeing"
 }
 
+// ------------------------------------------------------------ safe lookups
+//
+// An app_id is chosen by the application, and a day file can hold any key, so
+// both are untrusted strings that end up indexing an object. A plain object
+// answers a lookup for every member of Object.prototype, so "toString" or
+// "__proto__" would match an entry nobody ever wrote, and assigning to
+// "__proto__" would reach the prototype itself rather than store a row. Every
+// map keyed by one of those strings is built without a prototype, so only real
+// entries answer.
+
+function emptyMap() {
+  return Object.create(null)
+}
+
+function lookupTable(entries) {
+  var out = Object.create(null)
+  for (var k in entries) out[k] = entries[k]
+  return out
+}
+
 // ---------------------------------------------------------------- day records
 //
 // One JSON file per local day at
@@ -34,7 +54,7 @@ function emptyDay(dateKey) {
     updated: "",
     totalSeconds: 0,
     switches: 0,
-    apps: ({}),
+    apps: emptyMap(),
     bins: bins
   }
 }
@@ -58,6 +78,7 @@ function parseDay(raw, dateKey) {
 
   if (data.apps && typeof data.apps === "object") {
     for (var id in data.apps) {
+      if (!Object.prototype.hasOwnProperty.call(data.apps, id)) continue
       var entry = data.apps[id]
       if (!entry || typeof entry !== "object") continue
       var seconds = Math.max(0, safeInt(entry.seconds, 0))
@@ -224,7 +245,7 @@ function peakBin(day) {
 // app_id -> display name. Covers what people actually run on Omarchy; anything
 // missing falls through to prettifyId(), which is good enough for the long
 // tail without a per-app entry.
-var NAME_MAP = {
+var NAME_MAP = lookupTable({
   "firefox": "Firefox", "firefox-esr": "Firefox", "org.mozilla.firefox": "Firefox",
   "librewolf": "LibreWolf", "io.gitlab.librewolf-community": "LibreWolf",
   "zen": "Zen Browser", "app.zen_browser.zen": "Zen Browser",
@@ -277,7 +298,7 @@ var NAME_MAP = {
   "org.gnome.Calculator": "Calculator", "org.gnome.Settings": "Settings",
   "com.github.tchx84.Flatseal": "Flatseal", "btop": "btop", "htop": "htop",
   "org.omarchy.agent": "AI Agent", "Omarchy": "Omarchy"
-}
+})
 
 function friendlyName(appId) {
   var id = String(appId || "").trim()
@@ -316,7 +337,7 @@ function webAppHost(appId) {
 
 // Curated names for common web apps, and for host families where the bare host
 // would collide — every "*.google.com" app otherwise reads the same.
-var WEBAPP_NAME_MAP = {
+var WEBAPP_NAME_MAP = lookupTable({
   "youtube.com": "YouTube", "www.youtube.com": "YouTube", "music.youtube.com": "YouTube Music",
   "x.com": "X", "twitter.com": "X", "mobile.twitter.com": "X",
   "mail.google.com": "Gmail",
@@ -351,7 +372,7 @@ var WEBAPP_NAME_MAP = {
   "app.hey.com": "HEY",
   "login.tailscale.com": "Tailscale",
   "console.aws.amazon.com": "AWS Console"
-}
+})
 
 // Bare host -> a readable label, when nothing better is known.
 // "app.hey.com" -> "Hey", "maps.google.com" -> "Maps Google".
@@ -406,7 +427,7 @@ function nf(codePoint) {
 
 var GENERIC_APP_GLYPH = 0xf2d0        // nf-fa-window_maximize
 
-var ICON_MAP = {
+var ICON_MAP = lookupTable({
   "firefox": 0xf269, "firefox-esr": 0xf269, "org.mozilla.firefox": 0xf269, "librewolf": 0xf269,
   "io.gitlab.librewolf-community": 0xf269, "zen": 0xf269, "app.zen_browser.zen": 0xf269,
   "google-chrome": 0xf268, "google-chrome-stable": 0xf268, "chrome": 0xf268,
@@ -422,7 +443,7 @@ var ICON_MAP = {
   "thunderbird": 0xf0e0, "org.mozilla.Thunderbird": 0xf0e0,
   "org.gimp.GIMP": 0xf1fc, "gimp": 0xf1fc,
   "org.omarchy.agent": 0xf120
-}
+})
 
 var ICON_CATEGORIES = [
   [/(firefox|chrom|brave|browser|vivaldi|epiphany|librewolf|zen|edge|safari|webkit)/i, 0xf0ac],
@@ -463,7 +484,7 @@ function iconGlyph(appId) {
 // Parse the BarWidget history dump — "===YYYY-MM-DD===\n<json>\n" blocks —
 // into { dateKey: totalSeconds }. Used for the 7-day strip.
 function parseHistoryDump(raw) {
-  var out = ({})
+  var out = emptyMap()
   var text = String(raw || "")
   var re = /===(\d{4}-\d{2}-\d{2})===\n([\s\S]*?)(?=\n===\d{4}-\d{2}-\d{2}===|\s*$)/g
   var match

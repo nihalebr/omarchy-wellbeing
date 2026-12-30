@@ -192,6 +192,7 @@ Service.qml             headless tracker — the only writer of the day files
 BarWidget.qml           bar icon + KeyboardPanel breakdown popup (reader only)
 Model.js                pure helpers: day-record shape, name/icon maps, formatting
 bin/omarchy-wellbeing   terminal report
+test/                   tear property + model tests for Model.js (dev only)
 ```
 
 ```bash
@@ -200,6 +201,31 @@ omarchy plugin validate .                 # checks the manifest against the shel
 omarchy restart shell                      # load changes (see the note above)
 journalctl --user -f | grep omarchy-shell  # console.log / QML warnings
 ```
+
+### Tests
+
+`Model.js` is plain JavaScript, so it is tested directly with
+[tear](https://github.com/anomalyco/tear): property tests that check a rule for
+every generated input, and one model test that drives sequences of credit,
+save and load. The tests load the real `Model.js` into a VM context, so there
+is no second copy of the logic to drift. Nothing here is shipped or loaded by
+the shell.
+
+```bash
+npm install          # once; installs the tear CLI and test packages
+npm test             # property tests (needs Bun)
+npm run test:tear    # the model test, 200 trials
+npm run test:all     # both
+```
+
+A failure prints a minimal counterexample and a replay token that reproduces it
+exactly on any machine:
+
+```bash
+PBT_REPLAY=tpbt2_... bun test -t '<the test name>'   # a property
+tear test test/day-lifecycle.tear.ts --replay tpbt1_...  # the model test
+```
+
 
 ## Uninstall
 

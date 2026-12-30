@@ -8,3 +8,7 @@
 *~
 .DS_Store
 .qmlls.ini
+
+# dev-only test setup (see package.json); nothing here is loaded by the shell
+node_modules/
+.tear-failures/
