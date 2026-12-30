@@ -244,7 +244,14 @@ Item {
     property double lastWebAppScanAt: Date.now()
 
     // host<TAB>name for each installed web app, read off its .desktop launcher.
-    readonly property var webAppScanCommand: ["bash", "-c", ['shopt -s nullglob', 'for f in "$HOME"/.local/share/applications/*.desktop; do', '  [ -f "$f" ] || continue', '  name=$(sed -n "s/^Name=//p" "$f" | head -1)', '  ex=$(sed -n "s/^Exec=//p" "$f" | head -1)', '  case "$ex" in *omarchy-launch-webapp*|*--app=*) ;; *) continue ;; esac', '  url=$(printf "%s\\n" "$ex" | grep -oE "https?://[a-zA-Z0-9.:-]+" | head -1)', '  [ -n "$url" ] && [ -n "$name" ] || continue', '  host=${url#*://}; host=${host%%/*}; host=${host%%:*}', '  printf "%s\\t%s\\n" "$host" "$name"', 'done'].join("\n"), "wellbeing-webapp-scan"]
+    // A launcher counts when its first Exec= line runs omarchy-launch-webapp or
+    // passes --app=; the host comes from the first http(s) URL in that line and
+    // the name from the first Name= line. One awk reads every launcher, so a scan
+    // is two processes whatever the launcher count (a sed/grep pipeline per file
+    // cost about seven each). `[ -f ]` keeps FIFOs out, since awk would block on
+    // one forever, and an empty list exits before awk can wait on stdin.
+    // LC_ALL=C has awk treat the text as bytes and pass it through unchanged.
+    readonly property var webAppScanCommand: ["bash", "-c", ['shopt -s nullglob', 'files=()', 'for f in "$HOME"/.local/share/applications/*.desktop; do', '  [ -f "$f" ] && files+=("$f")', 'done', '[ ${#files[@]} -gt 0 ] || exit 0', 'LC_ALL=C exec awk \'BEGIN {', '  for (i = 1; i < ARGC; i++) {', '    f = ARGV[i]; name = ""; ex = ""; hn = 0; he = 0', '    while (!(hn && he) && (getline line < f) > 0) {', '      if (!hn && line ~ /^Name=/) { name = substr(line, 6); hn = 1 }', '      else if (!he && line ~ /^Exec=/) { ex = substr(line, 6); he = 1 }', '    }', '    close(f)', '    if (ex !~ /omarchy-launch-webapp/ && ex !~ /--app=/) continue', '    if (name == "" || !match(ex, /https?:\\/\\/[a-zA-Z0-9.:-]+/)) continue', '    host = substr(ex, RSTART, RLENGTH); sub(/^[^:]*:\\/\\//, "", host); sub(/:.*/, "", host)', '    printf "%s\\t%s\\n", host, name', '  }', '}', '\' "${files[@]}"'].join("\n"), "wellbeing-webapp-scan"]
 
     function scanWebApps() {
         if (webAppScanProc.running)
