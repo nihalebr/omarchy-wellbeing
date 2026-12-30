@@ -516,6 +516,40 @@ function iconGlyph(appId) {
   return nf(host ? GLOBE_GLYPH : GENERIC_APP_GLYPH)
 }
 
+// ------------------------------------------------------------ write framing
+//
+// The Service streams each day record to its writer as `<key> <bytes>\n`
+// followed by exactly that many bytes, and the writer reads the record with a
+// byte-counted `read -N`. The count has to match what Process.write puts on
+// the pipe, which is the UTF-8 encoding of the string. JSON.stringify leaves a
+// lone surrogate (a window title can carry one) raw, and Qt's UTF-8 encoder
+// drops it without a trace, so a naive count would overstate the record, the
+// writer would refuse it, and that day would re-queue and fail on every flush.
+// Replace each lone surrogate with U+FFFD first, then count. Returns the text
+// to send and its UTF-8 length in bytes. ASCII text comes back unchanged.
+
+function utf8Frame(s) {
+  var text = String(s)
+  if (/^[\x00-\x7f]*$/.test(text)) return { text: text, bytes: text.length }
+  var out = ""
+  var from = 0
+  var bytes = 0
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i)
+    if (c < 0x80) bytes += 1
+    else if (c < 0x800) bytes += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4
+      i++
+    } else if (c >= 0xd800 && c <= 0xdfff) {
+      out += text.slice(from, i) + "\ufffd"
+      from = i + 1
+      bytes += 3
+    } else bytes += 3
+  }
+  return { text: from === 0 ? text : out + text.slice(from), bytes: bytes }
+}
+
 // ---------------------------------------------------------------- history
 
 // Parse the BarWidget history dump — "===YYYY-MM-DD===\n<json>\n" blocks —

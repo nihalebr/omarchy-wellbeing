@@ -22,7 +22,8 @@ QtObject {
     // Everything the plugin did to the outside world, appended in order.
     // `kind` for a process is its argv[3] ($0), which is how the plugin labels
     // each of its own commands.
-    property var spawns: []        // { seq, kind, argv, at, stdin: [] }
+    property var spawns: []        // { seq, kind, argv, at, stdin: [], stdinOpen, stdinClosed, dropped }
+    property int droppedWrites: 0  // writes to a process that was not running
     property var fileWrites: []    // { seq, path, bytes }
     property var fileReads: []     // { seq, path }
     property int seq: 0
@@ -69,6 +70,7 @@ QtObject {
         spawns = [];
         fileWrites = [];
         fileReads = [];
+        droppedWrites = 0;
         seq = 0;
     }
 }

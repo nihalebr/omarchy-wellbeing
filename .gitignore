@@ -1,5 +1,5 @@
-# atomic-write temp files (the service writes an mktemp'd .<day>.json.XXXXXX
-# then renames it into place; older builds used <day>.json.part)
+# atomic-write temp files (the service writes .<day>.json.<random> and then
+# renames it into place; older builds used <day>.json.part)
 .*.json.*
 *.part
 

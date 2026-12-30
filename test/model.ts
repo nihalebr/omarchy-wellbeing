@@ -38,6 +38,7 @@ interface ModelApi {
   webAppHost(appId: string): string;
   parseHistoryDump(raw: string): Record<string, number>;
   stateDirFrom(home: string, xdg: string): string;
+  utf8Frame(s: string): { text: string; bytes: number };
 }
 
 const SRC = readFileSync(MODEL_PATH, "utf8");

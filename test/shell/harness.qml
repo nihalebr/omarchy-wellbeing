@@ -331,18 +331,84 @@ QtObject {
     // ---------------------------------------------------------- write queue
     //
     // The plugin and its writer script agree on a protocol: argv carries the
-    // number of records, and exactly that many lines follow on stdin. The
-    // script reads that many and fails if it gets fewer, so a mismatch is a
-    // corrupted write, which is what a second dispatch onto an already running
-    // writer would cause.
-    function writeMismatches() {
+    // number of records, and that many records follow on stdin, each a
+    // "<key> <bytes>" line and then exactly <bytes> bytes of UTF-8: the JSON
+    // and a newline. The plugin then closes stdin. The script reads that many
+    // by byte count and fails on a short, overlong or unterminated record, so
+    // a mismatch here is a write the real script would refuse — a second
+    // dispatch onto an already running writer, a byte count that disagrees
+    // with what the pipe carries, or a stdin left open so a short writer waits
+    // instead of failing.
+
+    // UTF-8 length of one UTF-16 string, counted here rather than by
+    // Model.utf8Frame so the harness does not grade the plugin with its own
+    // arithmetic. -1 for a lone surrogate: Qt's encoder drops one without a
+    // trace, so a count that included it would not match the pipe.
+    function utf8Bytes(text) {
         var n = 0;
+        for (var i = 0; i < text.length; i++) {
+            var c = text.charCodeAt(i);
+            if (c >= 0xd800 && c <= 0xdbff) {
+                var lo = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+                if (lo < 0xdc00 || lo > 0xdfff)
+                    return -1;
+                n = n + 4;
+                i = i + 1;
+            } else if (c >= 0xdc00 && c <= 0xdfff) {
+                return -1;
+            } else {
+                n = n + (c < 0x80 ? 1 : (c < 0x800 ? 2 : 3));
+            }
+        }
+        return n;
+    }
+
+    // The records one writer received, as [{ key, json }], or null if the
+    // stream is not well framed.
+    function frames(sp) {
+        var text = sp.stdin.join("");
+        var out = [];
+        var pos = 0;
+        while (pos < text.length) {
+            var nl = text.indexOf("\n", pos);
+            if (nl < 0)
+                return null;
+            var head = /^(\d{4}-\d{2}-\d{2}) (\d+)$/.exec(text.slice(pos, nl));
+            if (!head)
+                return null;
+            var want = parseInt(head[2], 10);
+            // Walk forward one character at a time until `want` bytes are
+            // covered; a character that straddles the end is a bad count.
+            var end = nl + 1;
+            var got = 0;
+            while (got < want && end < text.length) {
+                var step = text.charCodeAt(end) >= 0xd800 && text.charCodeAt(end) <= 0xdbff ? 2 : 1;
+                var w = utf8Bytes(text.substr(end, step));
+                if (w < 0)
+                    return null;
+                got = got + w;
+                end = end + step;
+            }
+            if (got !== want)
+                return null;
+            var body = text.slice(nl + 1, end);
+            if (body.charAt(body.length - 1) !== "\n")
+                return null;
+            out.push({ key: head[1], json: body.slice(0, body.length - 1) });
+            pos = end;
+        }
+        return out;
+    }
+
+    function writeMismatches() {
+        var n = Bus.droppedWrites;
         for (var i = 0; i < Bus.spawns.length; i++) {
             var sp = Bus.spawns[i];
-            if (sp.kind !== "wellbeing-write" || sp.exit === null)
+            if (sp.kind !== "wellbeing-write")
                 continue;
             var declared = sp.argv.length > 5 ? parseInt(sp.argv[5], 10) : -1;
-            if (declared !== sp.stdin.length)
+            var got = frames(sp);
+            if (!sp.stdinOpen || !sp.stdinClosed || sp.dropped > 0 || got === null || got.length !== declared)
                 n = n + 1;
         }
         return n;
@@ -350,20 +416,23 @@ QtObject {
 
     // What the last writer that exited 0 actually put on disk for a day, read
     // back out of the records it streamed. Null when no write of that day has
-    // succeeded. Each line is "<YYYY-MM-DD> <record>".
+    // succeeded.
     function persisted(key) {
         var total = null;
         for (var i = 0; i < Bus.spawns.length; i++) {
             var sp = Bus.spawns[i];
             if (sp.kind !== "wellbeing-write" || sp.exit !== 0)
                 continue;
-            for (var j = 0; j < sp.stdin.length; j++) {
-                var line = String(sp.stdin[j]);
-                var cut = line.indexOf(" ");
-                if (cut <= 0 || line.slice(0, cut) !== key)
+            var recs = frames(sp);
+            if (recs === null) {
+                total = -1; // unframed stream; the test will flag it
+                continue;
+            }
+            for (var j = 0; j < recs.length; j++) {
+                if (recs[j].key !== key)
                     continue;
                 try {
-                    total = JSON.parse(line.slice(cut + 1)).totalSeconds;
+                    total = JSON.parse(recs[j].json).totalSeconds;
                 } catch (e) {
                     total = -1; // unparseable record; the test will flag it
                 }

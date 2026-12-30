@@ -27,6 +27,10 @@ import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/m
 import { ShellHarness, type ProcKind, type Snap } from "./shell/host";
 
 const APPS = ["firefox", "code"];
+// The title is stored in the day record and so rides in every write. One app's
+// title carries multi-byte and astral characters and a lone surrogate, so each
+// write's byte-counted framing is checked against text that is not ASCII.
+const TITLES: Record<string, string> = { code: "code \u2014 caf\u00e9 \u{1F600} \ud800 window" };
 
 // Arguments to the reset IPC call. Only a bare YYYY-MM-DD, "today" and
 // "yesterday" are meant to work; the rest must be refused outright, because
@@ -212,7 +216,7 @@ const service = host<ShellHarness, Act, string, Snap>({
         // and what this step itself counted could not be told apart from what
         // it inherited. The total after settling is reported back as the
         // baseline to measure this step against.
-        await h.send({ op: "focus", appId: a.appId, title: a.appId + " window" });
+        await h.send({ op: "focus", appId: a.appId, title: TITLES[a.appId] ?? a.appId + " window" });
         const settled = await h.send({ op: "fire", role: "sample" });
         await h.send({ op: "tick", seconds: a.seconds });
         await h.send({ op: "fire", role: "sample" });
@@ -488,10 +492,12 @@ export default test<Act, State, { service: typeof service }>({
     // ---- the write queue
 
     // The plugin tells its writer how many records to expect on argv, then
-    // streams exactly that many on stdin. A second dispatch onto a writer that
-    // is already running would leave the stream short, and the writer script
-    // reads a fixed count and fails.
-    expect(s.writeMismatches, "write-stdin-matches-count").toEqual(0);
+    // streams exactly that many on stdin, each framed by its UTF-8 byte count,
+    // and closes the pipe. A second dispatch onto a writer that is already
+    // running would leave the stream short, a byte count that disagrees with
+    // the pipe would make the writer refuse the record, and an unclosed stdin
+    // would leave a short writer waiting rather than failing.
+    expect(s.writeMismatches, "write-stdin-framed-and-closed").toEqual(0);
 
     // `writingKeys` is the list of keys handed to the running writer, and the
     // list a failed write re-queues from. Left behind with no writer running,

@@ -69,7 +69,8 @@ export interface Snap {
   pendingRead: string;
   shutdownPayloads: number;
   touchesBeforeReady: number;
-  /** Write commands whose stdin line count did not match the count on argv. */
+  /** Write commands whose stdin was not exactly the declared number of well-framed
+   *  records followed by a closed pipe, plus writes that reached no open stdin. */
   writeMismatches: number;
   /** Today's total as the last successful write recorded it; null if none. */
   persistedToday: number | null;

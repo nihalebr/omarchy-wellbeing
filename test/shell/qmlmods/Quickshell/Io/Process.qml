@@ -22,16 +22,39 @@ QtObject {
     signal exited(int exitCode)
     signal started()
 
+    function spawnEntry() {
+        for (var i = 0; i < Bus.spawns.length; i++)
+            if (Bus.spawns[i].seq === spawnSeq)
+                return Bus.spawns[i];
+        return null;
+    }
+
+    // Like the real Process, a write only reaches the child while it is
+    // running with stdin open. Anything else is lost, and counted, so a test
+    // can tell a dropped record from one that was never sent.
     function write(data) {
+        var sp = running ? spawnEntry() : null;
+        if (!sp || !stdinEnabled || sp.stdinClosed) {
+            if (sp)
+                sp.dropped = sp.dropped + 1;
+            else
+                Bus.droppedWrites = Bus.droppedWrites + 1;
+            return;
+        }
         var next = stdinLines;
         next.push(String(data));
         stdinLines = next;
-        for (var i = 0; i < Bus.spawns.length; i++) {
-            if (Bus.spawns[i].seq === spawnSeq) {
-                Bus.spawns[i].stdin.push(String(data));
-                break;
-            }
-        }
+        sp.stdin.push(String(data));
+    }
+
+    // Turning stdin off while the child runs closes the pipe, which is the
+    // child's EOF. It stays closed for the rest of that spawn.
+    onStdinEnabledChanged: {
+        if (stdinEnabled || !running)
+            return;
+        var sp = spawnEntry();
+        if (sp)
+            sp.stdinClosed = true;
     }
 
     // Called by the driver: finish the stream collectors, then exit.
@@ -71,7 +94,7 @@ QtObject {
         stdinLines = [];
         // `at` is the fake clock at spawn, so a test can tell which day the
         // command was built for even after the clock has moved on.
-        Bus.note("spawns", { seq: spawnSeq, kind: kind, argv: argv, at: Bus.now, stdin: [], exit: null });
+        Bus.note("spawns", { seq: spawnSeq, kind: kind, argv: argv, at: Bus.now, stdin: [], stdinOpen: stdinEnabled, stdinClosed: false, dropped: 0, exit: null });
         proc.started();
     }
 

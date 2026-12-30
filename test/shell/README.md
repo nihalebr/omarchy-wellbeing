@@ -151,7 +151,7 @@ step:
 | --- | --- |
 | `nothing-before-verified-dir` | A read, write or detached command reaching the state dir before the maintenance sweep verified it. |
 | `no-credit-before-load` | Time credited to a day record before its file was read back, which a later write would put over the fuller copy on disk. |
-| `write-stdin-matches-count` | A write command whose stdin is short of the record count it declared on argv. A second dispatch onto a running writer does that, and the writer script reads a fixed count. |
+| `write-stdin-framed-and-closed` | A write command whose stdin is not exactly the record count it declared on argv, each record framed by a UTF-8 byte count that matches what the pipe carries, with stdin closed afterwards. A second dispatch onto a running writer leaves the stream short; a count taken before lone surrogates are replaced overstates the record; an unclosed stdin leaves a short writer waiting. The writer script refuses all three. |
 | `no-queue-without-writer` | `writingKeys` left behind with no writer running, which the next failed write would re-queue from. |
 | `credited-time-is-written-or-queued` | Tracked seconds that are neither on disk nor queued to be written. |
 | `ignored-apps-dropped-on-load` | The screensaver's seconds surviving a day file that predates the ignore list. |

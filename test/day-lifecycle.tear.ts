@@ -1,5 +1,5 @@
 // Pass 5 (model layer): sequences of credit / open / save / load against the
-// real Model.js day-record API. `save` is what Service.pendingLines does
+// real Model.js day-record API. `save` is what Service.pendingRecords does
 // (JSON.stringify of the record) and `load` is what todayLoader does
 // (Model.parseDay of the file text), so a trial is a session being written out
 // and read back any number of times — "a shell restart mid-day must not lose
